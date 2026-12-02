@@ -2,6 +2,8 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 
+from staff.models import Staff
+
 from .models import UserProfile
 from .permissions import coordinator_required, get_role, staff_required
 
@@ -19,7 +21,8 @@ def dashboard_redirect(request):
 
 @coordinator_required
 def coordinator_dashboard(request):
-    return render(request, 'accounts/coordinator_dashboard.html')
+    context = {'total_staff': Staff.objects.count()}
+    return render(request, 'accounts/coordinator_dashboard.html', context)
 
 
 @staff_required
