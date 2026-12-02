@@ -1,9 +1,11 @@
 from django.contrib import admin
-from django.urls import path
-from django.views.generic import TemplateView
+from django.urls import include, path
+
+from accounts.views import dashboard_redirect
 
 urlpatterns = [
     path('admin/', admin.site.urls),
-    # Temporary landing page; replaced by role-based dashboards in Phase 2.
-    path('', TemplateView.as_view(template_name='home.html'), name='home'),
+    path('accounts/', include('accounts.urls')),
+    # Home sends each user to the dashboard for their role.
+    path('', dashboard_redirect, name='home'),
 ]
