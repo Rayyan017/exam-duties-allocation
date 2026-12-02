@@ -12,9 +12,16 @@
   <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
     <div class="container">
       <a class="navbar-brand" href="{% url 'home' %}">Exam Duties Allocation</a>
-      <div class="navbar-nav ms-auto">
+      <div class="d-flex align-items-center ms-auto">
         {% if user.is_authenticated %}
-          <span class="navbar-text me-3">{{ user.username }}</span>
+          <span class="navbar-text me-3">
+            {{ user.username }}{% if user.profile %} ({{ user.profile.get_role_display }}){% endif %}
+          </span>
+          {# Logout must be a POST form (GET logout was removed in Django 5) #}
+          <form method="post" action="{% url 'accounts:logout' %}" class="d-inline">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-outline-light btn-sm">Log out</button>
+          </form>
         {% endif %}
       </div>
     </div>
