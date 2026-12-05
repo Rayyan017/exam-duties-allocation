@@ -23,12 +23,13 @@
   </div>
   <div class="col-6 col-md-4 col-lg">
     <div class="card text-center"><div class="card-body">
-      <div class="fs-3">&mdash;</div><div class="text-muted">Allocated duties</div>
+      <div class="fs-3">{{ allocated }}</div><div class="text-muted">Allocated duties</div>
     </div></div>
   </div>
   <div class="col-6 col-md-4 col-lg">
     <div class="card text-center"><div class="card-body">
-      <div class="fs-3">&mdash;</div><div class="text-muted">Unfilled duties</div>
+      <div class="fs-3 {% if unfilled %}text-danger{% endif %}">{{ unfilled }}</div>
+      <div class="text-muted">Unfilled duties</div>
     </div></div>
   </div>
 </div>
@@ -39,7 +40,7 @@
     <a href="{% url 'staff:list' %}" class="btn btn-outline-primary">Manage staff</a>
     <a href="{% url 'exams:exam_list' %}" class="btn btn-outline-primary">Manage examinations</a>
     <a href="{% url 'exams:room_list' %}" class="btn btn-outline-primary">Manage rooms</a>
-    <span class="text-muted ms-2">Allocation actions will appear in the next phase.</span>
+    <a href="{% url 'allocation:dashboard' %}" class="btn btn-primary">Allocation</a>
   </div>
 </div>
 {% endblock %}
