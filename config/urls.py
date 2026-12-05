@@ -7,6 +7,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('accounts/', include('accounts.urls')),
     path('staff/', include('staff.urls')),
+    path('exams/', include('exams.urls')),
     # Home sends each user to the dashboard for their role.
     path('', dashboard_redirect, name='home'),
 ]

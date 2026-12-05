@@ -15,6 +15,8 @@
       <div class="d-flex align-items-center ms-auto">
         {% if user.is_authenticated and user.profile.role == 'coordinator' %}
           <a class="text-light text-decoration-none me-3" href="{% url 'staff:list' %}">Staff</a>
+          <a class="text-light text-decoration-none me-3" href="{% url 'exams:exam_list' %}">Examinations</a>
+          <a class="text-light text-decoration-none me-3" href="{% url 'exams:room_list' %}">Rooms</a>
         {% endif %}
         {% if user.is_authenticated %}
           <span class="navbar-text me-3">
