@@ -1,0 +1,87 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ exam.course_name }}{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">{{ exam.course_name }}</h1>
+  <div class="d-flex gap-2">
+    <a href="{% url 'exams:exam_edit' exam.pk %}" class="btn btn-outline-secondary">Edit</a>
+    <form method="post" action="{% url 'exams:exam_delete' exam.pk %}"
+          onsubmit="return confirm('Delete this examination and its room requirements?');">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-outline-danger">Delete</button>
+    </form>
+    <a href="{% url 'exams:exam_list' %}" class="btn btn-outline-secondary">Back to list</a>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-lg-5">
+    <div class="card">
+      <div class="card-header">Details</div>
+      <ul class="list-group list-group-flush">
+        <li class="list-group-item"><strong>Date:</strong> {{ exam.exam_date|date:"l, d M Y" }}</li>
+        <li class="list-group-item"><strong>Time:</strong> {{ exam.start_time|time:"H:i" }} &ndash; {{ exam.end_time|time:"H:i" }}</li>
+        <li class="list-group-item"><strong>Duration:</strong> {{ exam.duration_hours|floatformat:"-2" }} hours</li>
+        <li class="list-group-item"><strong>Notes:</strong> {{ exam.details|default:"&mdash;" }}</li>
+      </ul>
+    </div>
+
+    <div class="card mt-3">
+      <div class="card-header">Add room</div>
+      <div class="card-body">
+        {% if has_rooms %}
+          <form method="post" novalidate>
+            {% csrf_token %}
+            {% include 'includes/form_fields.html' %}
+            <button type="submit" class="btn btn-primary">Add room</button>
+          </form>
+        {% else %}
+          <p class="text-muted mb-0">
+            No rooms exist yet. <a href="{% url 'exams:room_list' %}">Add rooms first.</a>
+          </p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header">Rooms and required invigilators</div>
+      <div class="table-responsive">
+        <table class="table align-middle mb-0">
+          <thead class="table-light">
+            <tr><th>Room</th><th>Capacity</th><th>Invigilators</th><th></th></tr>
+          </thead>
+          <tbody>
+            {% for r in requirements %}
+              <tr>
+                <td>{{ r.room.name }}</td>
+                <td>{{ r.room.capacity }}</td>
+                <td>{{ r.required_invigilators }}</td>
+                <td class="text-end">
+                  <div class="d-flex justify-content-end gap-2">
+                    <a href="{% url 'exams:requirement_edit' r.pk %}" class="btn btn-sm btn-outline-secondary">Change</a>
+                    <form method="post" action="{% url 'exams:requirement_delete' r.pk %}">
+                      {% csrf_token %}
+                      <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="4" class="text-center text-muted py-4">No rooms added yet.</td></tr>
+            {% endfor %}
+          </tbody>
+          {% if requirements %}
+            <tfoot class="table-light">
+              <tr><th colspan="2">Total invigilators needed</th><th colspan="2">{{ total_required }}</th></tr>
+            </tfoot>
+          {% endif %}
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
