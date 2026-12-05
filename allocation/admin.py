@@ -1,3 +1,7 @@
 from django.contrib import admin
 
-# Register your models here.
+from .models import Allocation, Roster, Vacancy
+
+admin.site.register(Roster)
+admin.site.register(Allocation)
+admin.site.register(Vacancy)
