@@ -1,0 +1,44 @@
+{% extends 'base.html' %}
+
+{% block title %}Examinations{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Examinations</h1>
+  <a href="{% url 'exams:exam_create' %}" class="btn btn-primary">Add examination</a>
+</div>
+
+<div class="card">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Course</th>
+          <th>Date</th>
+          <th>Time</th>
+          <th>Rooms</th>
+          <th>Invigilators needed</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for e in exams %}
+          <tr>
+            <td>{{ e.course_name }}</td>
+            <td>{{ e.exam_date|date:"D, d M Y" }}</td>
+            <td>{{ e.start_time|time:"H:i" }} &ndash; {{ e.end_time|time:"H:i" }}</td>
+            <td>{{ e.room_count }}</td>
+            <td>{{ e.total_required|default:0 }}</td>
+            <td class="text-end">
+              <a href="{% url 'exams:exam_detail' e.pk %}" class="btn btn-sm btn-outline-primary">View</a>
+              <a href="{% url 'exams:exam_edit' e.pk %}" class="btn btn-sm btn-outline-secondary">Edit</a>
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6" class="text-center text-muted py-4">No examinations yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

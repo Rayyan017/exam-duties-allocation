@@ -13,12 +13,12 @@
   </div>
   <div class="col-6 col-md-4 col-lg">
     <div class="card text-center"><div class="card-body">
-      <div class="fs-3">&mdash;</div><div class="text-muted">Examinations</div>
+      <div class="fs-3">{{ total_exams }}</div><div class="text-muted">Examinations</div>
     </div></div>
   </div>
   <div class="col-6 col-md-4 col-lg">
     <div class="card text-center"><div class="card-body">
-      <div class="fs-3">&mdash;</div><div class="text-muted">Rooms</div>
+      <div class="fs-3">{{ total_rooms }}</div><div class="text-muted">Rooms</div>
     </div></div>
   </div>
   <div class="col-6 col-md-4 col-lg">
@@ -37,7 +37,9 @@
   <div class="card-header">Quick actions</div>
   <div class="card-body">
     <a href="{% url 'staff:list' %}" class="btn btn-outline-primary">Manage staff</a>
-    <span class="text-muted ms-2">Examination and allocation actions will appear in later phases.</span>
+    <a href="{% url 'exams:exam_list' %}" class="btn btn-outline-primary">Manage examinations</a>
+    <a href="{% url 'exams:room_list' %}" class="btn btn-outline-primary">Manage rooms</a>
+    <span class="text-muted ms-2">Allocation actions will appear in the next phase.</span>
   </div>
 </div>
 {% endblock %}
