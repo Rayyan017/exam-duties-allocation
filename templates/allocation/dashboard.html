@@ -1,0 +1,139 @@
+{% extends 'base.html' %}
+
+{% block title %}Allocation{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Allocation</h1>
+  <div class="d-flex gap-2">
+    <form method="post" action="{% url 'allocation:generate' %}"
+          {% if roster and roster.status == 'draft' %}onsubmit="return confirm('Generating again replaces the current draft. Continue?');"{% endif %}>
+      {% csrf_token %}
+      <button type="submit" class="btn btn-primary">Generate allocations</button>
+    </form>
+    {% if roster and roster.status == 'draft' %}
+      <form method="post" action="{% url 'allocation:discard' %}"
+            onsubmit="return confirm('Discard the draft roster?');">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-outline-danger">Discard draft</button>
+      </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if not roster %}
+  <div class="card"><div class="card-body text-muted">
+    No roster yet. Add staff, rooms and examinations, then click <strong>Generate allocations</strong>.
+  </div></div>
+{% else %}
+  <div class="row g-3 mb-4">
+    <div class="col-md-4">
+      <div class="card text-center"><div class="card-body">
+        <div class="fs-3">v{{ roster.version_number }}</div>
+        <div class="text-muted">
+          Roster version
+          {% if roster.status == 'draft' %}<span class="badge text-bg-warning">Draft</span>
+          {% else %}<span class="badge text-bg-success">Published</span>{% endif %}
+        </div>
+      </div></div>
+    </div>
+    <div class="col-md-4">
+      <div class="card text-center"><div class="card-body">
+        <div class="fs-3">{{ allocated }}</div><div class="text-muted">Duties assigned</div>
+      </div></div>
+    </div>
+    <div class="col-md-4">
+      <div class="card text-center"><div class="card-body">
+        <div class="fs-3 {% if unfilled %}text-danger{% endif %}">{{ unfilled }}</div>
+        <div class="text-muted">Unfilled positions</div>
+      </div></div>
+    </div>
+  </div>
+
+  <div class="card mb-4">
+    <div class="card-header">Generated duties</div>
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Course</th><th>Date</th><th>Time</th><th>Room</th>
+            <th>Required</th><th>Assigned staff</th><th>Vacant</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+            <tr {% if row.missing %}class="table-warning"{% endif %}>
+              <td>{{ row.course_name }}</td>
+              <td>{{ row.exam_date|date:"D, d M Y" }}</td>
+              <td>{{ row.start_time|time:"H:i" }} &ndash; {{ row.end_time|time:"H:i" }}</td>
+              <td>{{ row.room_name }}</td>
+              <td>{{ row.required }}</td>
+              <td>{{ row.staff|join:", "|default:"&mdash;" }}</td>
+              <td>
+                {% if row.missing %}<span class="badge text-bg-danger">{{ row.missing }}</span>
+                {% else %}<span class="badge text-bg-success">0</span>{% endif %}
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="7" class="text-center text-muted py-4">Nothing to show.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if unfilled %}
+    <div class="card border-danger mb-4">
+      <div class="card-header text-danger">Unfilled duties</div>
+      <div class="table-responsive">
+        <table class="table align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>Examination</th><th>Room</th><th>Required</th>
+              <th>Assigned</th><th>Vacant</th><th>Why</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}{% if row.missing %}
+              <tr>
+                <td>
+                  {{ row.course_name }}<br>
+                  <small class="text-muted">
+                    {{ row.exam_date|date:"d M" }}, {{ row.start_time|time:"H:i" }} &ndash; {{ row.end_time|time:"H:i" }}
+                  </small>
+                </td>
+                <td>{{ row.room_name }}</td>
+                <td>{{ row.required }}</td>
+                <td>{{ row.staff|length }}</td>
+                <td>{{ row.missing }}</td>
+                <td>{{ row.reason }}</td>
+              </tr>
+            {% endif %}{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {% endif %}
+
+  <div class="card">
+    <div class="card-header">Workload summary</div>
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead class="table-light">
+          <tr><th>Staff member</th><th>Duties</th><th>Maximum</th><th>Total hours</th></tr>
+        </thead>
+        <tbody>
+          {% for item in workload %}
+            <tr>
+              <td>{{ item.staff.full_name }}</td>
+              <td>{{ item.duties }}</td>
+              <td>{{ item.max_duties }}</td>
+              <td>{{ item.hours|floatformat:"-2" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}
