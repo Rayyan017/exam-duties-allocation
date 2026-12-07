@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+
+{% block title %}Duty roster v{{ roster.version_number }}{% endblock %}
+
+{% block content %}
+<style>
+  @media print {
+    .navbar, .no-print { display: none !important; }
+    body { background: #fff !important; }
+    .staff-sheet { page-break-inside: avoid; }
+  }
+</style>
+
+<div class="no-print mb-3 d-flex gap-2">
+  <button type="button" class="btn btn-primary" onclick="window.print()">Print</button>
+  <a href="{% url 'allocation:roster_detail' roster.pk %}" class="btn btn-outline-secondary">Back</a>
+</div>
+
+<h1 class="h4">Examination duty roster</h1>
+<p class="text-muted">
+  Version {{ roster.version_number }} ({{ roster.get_status_display }})
+  {% if roster.published_at %}, published {{ roster.published_at|date:"d M Y H:i" }}{% endif %}
+  &middot; {{ allocated }} duties assigned, {{ unfilled }} vacant
+</p>
+
+<h2 class="h5 mt-4">Duty sheet by date and room</h2>
+{% include 'allocation/_group_table.html' with items=rows %}
+
+<h2 class="h5 mt-4">Duty sheet by staff member</h2>
+{% for group in staff_groups %}
+  <div class="staff-sheet mb-3">
+    <strong>{{ group.title }}</strong> <span class="text-muted">({{ group.subtitle }})</span>
+    {% include 'allocation/_group_table.html' with items=group.items %}
+  </div>
+{% endfor %}
+{% endblock %}

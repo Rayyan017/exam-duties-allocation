@@ -63,6 +63,34 @@ def is_eligible(staff, slot):
     return check_eligibility(staff, slot) is None
 
 
+def describe_ineligibility(staff, slot):
+    """A full-sentence explanation for the coordinator, or None if the person is eligible."""
+    reason = check_eligibility(staff, slot)
+    if reason is None:
+        return None
+    if reason == INACTIVE:
+        return f'{staff.name} is inactive.'
+    if reason == ALREADY_ASSIGNED:
+        return f'{staff.name} is already assigned to this room.'
+    if reason == UNAVAILABLE:
+        start, end = next(
+            (s, e) for s, e in staff.unavailable if has_overlap(slot.start, slot.end, s, e)
+        )
+        return (f'{staff.name} is unavailable on {start:%d %b} '
+                f'from {start:%H:%M} to {end:%H:%M}.')
+    if reason == OVERLAPPING:
+        duty = next(
+            d for d in staff.assigned if has_overlap(slot.start, slot.end, d.start, d.end)
+        )
+        return (f'{staff.name} already has {duty.course_name} in {duty.room_name} on '
+                f'{duty.start:%d %b} from {duty.start:%H:%M} to {duty.end:%H:%M}, '
+                f'which overlaps this duty.')
+    limits = f'{staff.max_duties} in total'
+    if staff.max_per_day is not None:
+        limits += f', {staff.max_per_day} per day'
+    return f'{staff.name} has reached the duty limit ({limits}).'
+
+
 def summarise_reasons(staff_list, slot):
     """Count why each staff member is ineligible, e.g. 'Overlapping duty: 3'."""
     reasons = (check_eligibility(staff, slot) for staff in staff_list)

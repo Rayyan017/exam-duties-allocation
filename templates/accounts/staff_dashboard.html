@@ -8,8 +8,38 @@
 <div class="row g-3">
   <div class="col-lg-8">
     <div class="card">
-      <div class="card-header">Upcoming duties</div>
-      <div class="card-body text-muted">No published duties yet.</div>
+      <div class="card-header d-flex justify-content-between">
+        <span>Upcoming duties</span>
+        {% if roster %}
+          <small class="text-muted">
+            Roster v{{ roster.version_number }}, published {{ roster.published_at|date:"d M Y H:i" }}
+          </small>
+        {% endif %}
+      </div>
+      {% if duties %}
+        <div class="table-responsive">
+          <table class="table align-middle mb-0">
+            <thead class="table-light">
+              <tr><th>Date</th><th>Time</th><th>Room</th><th>Course</th></tr>
+            </thead>
+            <tbody>
+              {% for d in duties %}
+                <tr>
+                  <td>{{ d.exam_date|date:"D, d M Y" }}</td>
+                  <td>{{ d.start_time|time:"H:i" }} &ndash; {{ d.end_time|time:"H:i" }}</td>
+                  <td>{{ d.room_name }}</td>
+                  <td>{{ d.course_name }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-footer text-muted">
+          {{ duties|length }} duties, {{ total_hours|floatformat:"-2" }} hours in total
+        </div>
+      {% else %}
+        <div class="card-body text-muted">No published duties yet.</div>
+      {% endif %}
     </div>
   </div>
   <div class="col-lg-4">

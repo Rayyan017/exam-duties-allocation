@@ -6,6 +6,10 @@
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h1 class="h3 mb-0">Allocation</h1>
   <div class="d-flex gap-2">
+        {% if roster %}
+      <a href="{% url 'allocation:roster_detail' roster.pk %}" class="btn btn-outline-primary">Open roster</a>
+    {% endif %}
+    <a href="{% url 'allocation:roster_list' %}" class="btn btn-outline-secondary">Versions</a>
     <form method="post" action="{% url 'allocation:generate' %}"
           {% if roster and roster.status == 'draft' %}onsubmit="return confirm('Generating again replaces the current draft. Continue?');"{% endif %}>
       {% csrf_token %}

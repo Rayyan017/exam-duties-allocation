@@ -6,6 +6,12 @@ from django.db.models import Q
 from exams.models import ExamRoomRequirement
 from staff.models import Staff
 
+PUBLISHED_MESSAGE = 'Published rosters cannot be changed. Create a new version instead.'
+
+
+class ImmutableRosterError(Exception):
+    """Raised when someone tries to change a published roster or an audit entry."""
+
 
 class Roster(models.Model):
     """One version of the duty roster: a draft (editable) or published (frozen)."""
@@ -23,6 +29,9 @@ class Roster(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     published_at = models.DateTimeField(null=True, blank=True)
+    based_on = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.SET_NULL, related_name='revisions',
+    )
 
     class Meta:
         ordering = ['-version_number']
@@ -33,12 +42,30 @@ class Roster(models.Model):
             ),
         ]
 
+    def _is_published_in_database(self):
+        return bool(self.pk) and Roster.objects.filter(pk=self.pk, status=Roster.PUBLISHED).exists()
+
+    def save(self, *args, **kwargs):
+        # The draft -> published change is allowed because the database row is still a draft.
+        if self._is_published_in_database():
+            raise ImmutableRosterError(PUBLISHED_MESSAGE)
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        if self._is_published_in_database():
+            raise ImmutableRosterError(PUBLISHED_MESSAGE)
+        return super().delete(*args, **kwargs)
+
     def __str__(self):
         return f'Roster v{self.version_number} ({self.get_status_display()})'
 
 
 class SlotSnapshot(models.Model):
-    """Copy of the examination details, so a roster never changes if the exam is edited later."""
+    """Copy of the examination details, so a roster never changes if the exam is edited later.
+
+    Both children have a `roster` field; they share the rule that rows of a
+    published roster can never be saved or deleted.
+    """
 
     course_name = models.CharField(max_length=150)
     exam_date = models.DateField()
@@ -49,6 +76,18 @@ class SlotSnapshot(models.Model):
 
     class Meta:
         abstract = True
+
+    def _ensure_roster_is_draft(self):
+        if Roster.objects.filter(pk=self.roster_id, status=Roster.PUBLISHED).exists():
+            raise ImmutableRosterError(PUBLISHED_MESSAGE)
+
+    def save(self, *args, **kwargs):
+        self._ensure_roster_is_draft()
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        self._ensure_roster_is_draft()
+        return super().delete(*args, **kwargs)
 
 
 class Allocation(SlotSnapshot):
@@ -99,3 +138,48 @@ class Vacancy(SlotSnapshot):
 
     def __str__(self):
         return f'{self.course_name} / {self.room_name}: {self.missing_count} vacant'
+
+
+class AuditLog(models.Model):
+    """Append-only record of who changed what, and when."""
+
+    GENERATED = 'generated'
+    REPLACED = 'replaced'
+    ASSIGNED = 'assigned'
+    REVISION = 'revision'
+    PUBLISHED = 'published'
+    ACTION_CHOICES = [
+        (GENERATED, 'Draft generated'),
+        (REPLACED, 'Staff replaced'),
+        (ASSIGNED, 'Vacancy filled'),
+        (REVISION, 'New version created'),
+        (PUBLISHED, 'Roster published'),
+    ]
+
+    roster = models.ForeignKey(Roster, on_delete=models.CASCADE, related_name='audit_logs')
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    previous_staff = models.ForeignKey(
+        Staff, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+    )
+    new_staff = models.ForeignKey(
+        Staff, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='audit_entries',
+    )
+    timestamp = models.DateTimeField(auto_now_add=True)
+    description = models.TextField()
+
+    class Meta:
+        ordering = ['-timestamp', '-id']
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ImmutableRosterError('Audit log entries cannot be changed.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ImmutableRosterError('Audit log entries cannot be deleted.')
+
+    def __str__(self):
+        return f'{self.timestamp:%Y-%m-%d %H:%M} {self.get_action_display()}'

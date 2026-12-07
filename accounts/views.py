@@ -2,7 +2,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 
-from allocation.services import current_roster, roster_totals
+from allocation.services import current_roster, duties_for_user, roster_totals
 from exams.models import ExamSession, Room
 from staff.models import Staff
 
@@ -36,4 +36,8 @@ def coordinator_dashboard(request):
 
 @staff_required
 def staff_dashboard(request):
-    return render(request, 'accounts/staff_dashboard.html') 
+    # Only this user's own duties from the latest PUBLISHED roster (rule 13).
+    roster, duties, total_hours = duties_for_user(request.user)
+    return render(request, 'accounts/staff_dashboard.html', {
+        'roster': roster, 'duties': duties, 'total_hours': total_hours,
+    })

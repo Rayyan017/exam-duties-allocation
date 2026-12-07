@@ -1,0 +1,22 @@
+<div class="table-responsive">
+  <table class="table align-middle mb-0">
+    <thead class="table-light">
+      <tr><th>Course</th><th>Date</th><th>Time</th><th>Room</th><th>Staff</th><th>Vacant</th></tr>
+    </thead>
+    <tbody>
+      {% for item in items %}
+        <tr {% if item.missing %}class="table-warning"{% endif %}>
+          <td>{{ item.course_name }}</td>
+          <td>{{ item.exam_date|date:"D, d M Y" }}</td>
+          <td>{{ item.start_time|time:"H:i" }} &ndash; {{ item.end_time|time:"H:i" }}</td>
+          <td>{{ item.room_name }}</td>
+          <td>{{ item.staff|join:", "|default:"&mdash;" }}</td>
+          <td>
+            {% if item.missing %}<span class="badge text-bg-danger">{{ item.missing }}</span>
+            {% else %}<span class="badge text-bg-success">0</span>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

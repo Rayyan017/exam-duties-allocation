@@ -1,19 +1,32 @@
 from datetime import datetime
+from itertools import groupby
 
 from django.db import transaction
 from django.db.models import Count, Max, Q, Sum
+from django.utils import timezone
 
 from exams.models import ExamRoomRequirement
 from staff.models import Availability, Staff
 
 from .domain import Slot, StaffState
 from .engine import generate_allocations
-from .models import Allocation, Roster, Vacancy
+from .models import Allocation, AuditLog, Roster, Vacancy
+from .validators import describe_ineligibility
+
+SNAPSHOT_FIELDS = (
+    'course_name', 'exam_date', 'start_time', 'end_time', 'room_name', 'duration_minutes',
+)
 
 
 class AllocationError(Exception):
     """Raised when a roster cannot be generated (shown to the coordinator)."""
 
+
+class RosterError(Exception):
+    """Raised when a roster action is not allowed (shown to the coordinator)."""
+
+
+# ---------- loading data for the engine ----------
 
 def load_slots():
     requirements = ExamRoomRequirement.objects.select_related('session', 'room')
@@ -65,6 +78,27 @@ def _snapshot(slot):
     }
 
 
+def _clone(item):
+    """The snapshot fields of an Allocation or Vacancy, ready to copy."""
+    return {name: getattr(item, name) for name in SNAPSHOT_FIELDS}
+
+
+def _describe(item):
+    return (f'{item.course_name}, {item.room_name}, {item.exam_date:%d %b %Y} '
+            f'{item.start_time:%H:%M}-{item.end_time:%H:%M}')
+
+
+def _next_version():
+    highest = Roster.objects.aggregate(top=Max('version_number'))['top'] or 0
+    return highest + 1
+
+
+def latest_published_roster():
+    return Roster.objects.filter(status=Roster.PUBLISHED).first()
+
+
+# ---------- generating a draft ----------
+
 @transaction.atomic
 def generate_draft_roster(user):
     """Run the algorithm and save the result as a new draft (replacing any old draft)."""
@@ -78,8 +112,9 @@ def generate_draft_roster(user):
     result = generate_allocations(slots, states)
 
     Roster.objects.filter(status=Roster.DRAFT).delete()  # drafts are editable scratch work
-    highest = Roster.objects.aggregate(top=Max('version_number'))['top'] or 0
-    roster = Roster.objects.create(version_number=highest + 1, created_by=user)
+    roster = Roster.objects.create(
+        version_number=_next_version(), created_by=user, based_on=latest_published_roster(),
+    )
 
     Allocation.objects.bulk_create([
         Allocation(roster=roster, requirement_id=slot.requirement_id,
@@ -91,6 +126,12 @@ def generate_draft_roster(user):
                 missing_count=item.missing, reason=item.reason, **_snapshot(item.slot))
         for item in result.vacancies
     ])
+    vacant = sum(item.missing for item in result.vacancies)
+    AuditLog.objects.create(
+        roster=roster, action=AuditLog.GENERATED, user=user,
+        description=(f'Draft version {roster.version_number} generated automatically: '
+                     f'{len(result.assignments)} assigned, {vacant} vacant.'),
+    )
     return roster
 
 
@@ -101,6 +142,159 @@ def discard_draft():
     drafts.delete()
     return existed
 
+
+# ---------- editing a draft ----------
+
+def _ensure_draft(roster):
+    if roster.status != Roster.DRAFT:
+        raise RosterError('Published rosters cannot be edited. Create a new version to make changes.')
+
+
+def slot_from_snapshot(item):
+    """Build an engine Slot from an Allocation or Vacancy."""
+    return Slot(
+        requirement_id=item.requirement_id,
+        course_name=item.course_name,
+        room_name=item.room_name,
+        start=datetime.combine(item.exam_date, item.start_time),
+        end=datetime.combine(item.exam_date, item.end_time),
+        required=1,
+    )
+
+
+def staff_state_in_roster(member, roster):
+    """The staff member's limits plus the duties they already hold in this roster."""
+    windows = [
+        (datetime.combine(w.date, w.start_time), datetime.combine(w.date, w.end_time))
+        for w in member.unavailability.all()
+    ]
+    assigned = [slot_from_snapshot(a) for a in roster.allocations.filter(staff=member)]
+    return StaffState(
+        staff_id=member.pk,
+        name=member.full_name,
+        max_duties=member.max_duties,
+        max_per_day=member.max_duties_per_day,
+        is_active=member.is_active,
+        unavailable=windows,
+        assigned=assigned,
+    )
+
+
+
+@transaction.atomic
+def replace_staff(allocation, new_staff, user):
+    """Replace the person on one duty, after the same checks automatic allocation uses."""
+    roster = allocation.roster
+    _ensure_draft(roster)
+
+    if new_staff.pk == allocation.staff_id:
+        raise RosterError('Choose a different staff member.')
+
+    # Refresh staff data from the database to avoid using outdated limits.
+    new_staff.refresh_from_db()
+
+    problem = describe_ineligibility(
+        staff_state_in_roster(new_staff, roster),
+        slot_from_snapshot(allocation),
+    )
+
+    if problem:
+        raise RosterError(f'Replacement rejected: {problem}')
+
+    previous = allocation.staff
+    allocation.staff = new_staff
+    allocation.save()
+
+    AuditLog.objects.create(
+        roster=roster,
+        action=AuditLog.REPLACED,
+        previous_staff=previous,
+        new_staff=new_staff,
+        user=user,
+        description=(
+            f'{_describe(allocation)}: '
+            f'{previous.full_name} replaced by {new_staff.full_name}.'
+        ),
+    )
+
+    return allocation
+
+
+@transaction.atomic
+def fill_vacancy(vacancy, staff, user):
+    """Manually assign someone to one vacant position, using the same checks."""
+    roster = vacancy.roster
+    _ensure_draft(roster)
+    problem = describe_ineligibility(
+        staff_state_in_roster(staff, roster), slot_from_snapshot(vacancy),
+    )
+    if problem:
+        raise RosterError(f'Assignment rejected: {problem}')
+
+    Allocation.objects.create(
+        roster=roster, requirement_id=vacancy.requirement_id, staff=staff, **_clone(vacancy),
+    )
+    description = f'{_describe(vacancy)}: {staff.full_name} assigned to a vacant position.'
+    if vacancy.missing_count > 1:
+        vacancy.missing_count -= 1
+        vacancy.save()
+    else:
+        vacancy.delete()
+    AuditLog.objects.create(
+        roster=roster, action=AuditLog.ASSIGNED, new_staff=staff, user=user,
+        description=description,
+    )
+
+
+# ---------- publishing and versions ----------
+
+@transaction.atomic
+def publish_roster(roster, user):
+    """Freeze a draft. After this, no allocation of the roster can change."""
+    _ensure_draft(roster)
+    if not roster.allocations.exists() and not roster.vacancies.exists():
+        raise RosterError('This roster is empty and cannot be published.')
+    roster.status = Roster.PUBLISHED
+    roster.published_at = timezone.now()
+    roster.save()
+    AuditLog.objects.create(
+        roster=roster, action=AuditLog.PUBLISHED, user=user,
+        description=f'Version {roster.version_number} published.',
+    )
+    # Phase 7 will notify the affected staff here.
+    return roster
+
+
+@transaction.atomic
+def create_revision(user):
+    """Copy the latest published roster into a new editable draft (the original stays untouched)."""
+    source = latest_published_roster()
+    if source is None:
+        raise RosterError('There is no published roster to revise.')
+    if Roster.objects.filter(status=Roster.DRAFT).exists():
+        raise RosterError('A draft already exists. Publish or discard it first.')
+
+    draft = Roster.objects.create(
+        version_number=_next_version(), created_by=user, based_on=source,
+    )
+    Allocation.objects.bulk_create([
+        Allocation(roster=draft, requirement_id=a.requirement_id, staff_id=a.staff_id, **_clone(a))
+        for a in source.allocations.all()
+    ])
+    Vacancy.objects.bulk_create([
+        Vacancy(roster=draft, requirement_id=v.requirement_id,
+                missing_count=v.missing_count, reason=v.reason, **_clone(v))
+        for v in source.vacancies.all()
+    ])
+    AuditLog.objects.create(
+        roster=draft, action=AuditLog.REVISION, user=user,
+        description=(f'Version {draft.version_number} created from published '
+                     f'version {source.version_number}.'),
+    )
+    return draft
+
+
+# ---------- reading rosters ----------
 
 def current_roster():
     """The newest roster (highest version), or None."""
@@ -147,14 +341,69 @@ def build_roster_rows(roster):
     )
 
 
+def roster_groups(roster, by):
+    """Group a roster by 'room', 'date' or 'staff' for display (FR-10)."""
+    if by == 'staff':
+        groups = {}
+        for a in roster.allocations.select_related('staff'):
+            group = groups.setdefault(
+                a.staff_id, {'title': a.staff.full_name, 'items': [], 'minutes': 0},
+            )
+            group['items'].append({
+                'course_name': a.course_name, 'exam_date': a.exam_date,
+                'start_time': a.start_time, 'end_time': a.end_time,
+                'room_name': a.room_name, 'staff': [a.staff.full_name], 'missing': 0,
+            })
+            group['minutes'] += a.duration_minutes
+        result = sorted(groups.values(), key=lambda g: g['title'])
+        for group in result:
+            group['items'].sort(key=lambda i: (i['exam_date'], i['start_time'], i['room_name']))
+            hours = round(group['minutes'] / 60, 2)
+            group['subtitle'] = f"{len(group['items'])} duties, {hours:g} hours"
+        return result
+
+    rows = build_roster_rows(roster)
+    if by == 'date':
+        ordered = rows
+
+        def key(row):
+            return row['exam_date']
+
+        def title(value):
+            return value.strftime('%A, %d %B %Y')
+    else:
+        ordered = sorted(rows, key=lambda r: (r['room_name'], r['exam_date'], r['start_time']))
+
+        def key(row):
+            return row['room_name']
+
+        def title(value):
+            return value
+
+    groups = []
+    for value, items in groupby(ordered, key=key):
+        items = list(items)
+        vacant = sum(item['missing'] for item in items)
+        groups.append({
+            'title': title(value),
+            'subtitle': f'{len(items)} room duties, {vacant} vacant',
+            'items': items,
+        })
+    return groups
+
+
 def workload_summary(roster):
-    """Duty count and total hours per staff member for a roster."""
+    """Duty count, total hours and the duties themselves, per staff member."""
     totals = {
         row['staff_id']: row
         for row in roster.allocations.order_by().values('staff_id').annotate(
             duties=Count('id'), minutes=Sum('duration_minutes'),
         )
     }
+    by_staff = {}
+    for allocation in roster.allocations.all():
+        by_staff.setdefault(allocation.staff_id, []).append(allocation)
+
     members = Staff.objects.filter(Q(is_active=True) | Q(pk__in=totals.keys()))
     summary = []
     for member in members:
@@ -164,5 +413,17 @@ def workload_summary(roster):
             'duties': row.get('duties', 0),
             'hours': round((row.get('minutes') or 0) / 60, 2),
             'max_duties': member.max_duties,
+            'assignments': by_staff.get(member.pk, []),
         })
     return sorted(summary, key=lambda r: r['staff'].full_name)
+
+
+def duties_for_user(user):
+    """(roster, duties, total hours) for the latest PUBLISHED roster: only this user's own duties."""
+    roster = latest_published_roster()
+    member = Staff.objects.filter(user=user).first()
+    if roster is None or member is None:
+        return roster, [], 0
+    duties = list(roster.allocations.filter(staff=member))
+    hours = round(sum(d.duration_minutes for d in duties) / 60, 2)
+    return roster, duties, hours
