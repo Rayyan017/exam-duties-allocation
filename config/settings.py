@@ -31,12 +31,14 @@ ALLOWED_HOSTS = []
 # Application definition
 
 INSTALLED_APPS = [
+    'daphne',  # must be first: makes runserver handle WebSockets
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'channels',
     # Project apps
     'accounts',
     'staff',
@@ -138,3 +140,11 @@ LOGOUT_REDIRECT_URL = 'accounts:login'
 
 # Bootstrap calls the red alert "danger", Django calls it "error"
 MESSAGE_TAGS = {message_constants.ERROR: 'danger'}
+# WebSockets (Django Channels)
+ASGI_APPLICATION = 'config.asgi.application'
+
+# In-memory layer: fine for one process (local demo, one container).
+# It cannot share messages between several server processes; production would use Redis.
+CHANNEL_LAYERS = {
+    'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'},
+}
