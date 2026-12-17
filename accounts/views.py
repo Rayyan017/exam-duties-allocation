@@ -2,8 +2,9 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 
-from allocation.services import current_roster, roster_totals
+from allocation.services import current_roster, duties_for_user, roster_totals
 from exams.models import ExamSession, Room
+from notifications.models import Notification
 from staff.models import Staff
 
 from .models import UserProfile
@@ -36,4 +37,13 @@ def coordinator_dashboard(request):
 
 @staff_required
 def staff_dashboard(request):
-    return render(request, 'accounts/staff_dashboard.html') 
+    # Only this user's own duties (latest PUBLISHED roster) and own notifications.
+    roster, duties, total_hours = duties_for_user(request.user)
+    own = Notification.objects.filter(user=request.user)
+    return render(request, 'accounts/staff_dashboard.html', {
+        'roster': roster,
+        'duties': duties,
+        'total_hours': total_hours,
+        'notifications': list(own[:10]),
+        'unread_count': own.filter(is_read=False).count(),
+    })
