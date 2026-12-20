@@ -15,7 +15,7 @@ from .services import (
 )
 
 VIEW_TABS = [('room', 'By room'), ('date', 'By date'), ('staff', 'By staff')]
-
+AUDIT_LOG_LIMIT = 100  # how many change-history rows the roster page shows
 
 @coordinator_required
 def dashboard(request):
@@ -94,7 +94,7 @@ def roster_detail(request, pk):
         'allocated': allocated,
         'unfilled': unfilled,
         'workload': workload_summary(roster),
-        'audit_logs': roster.audit_logs.select_related('user', 'previous_staff', 'new_staff')[:100],
+        'audit_logs': roster.audit_logs.select_related('user', 'previous_staff', 'new_staff')[:AUDIT_LOG_LIMIT],
         'is_draft': is_draft,
     }
     if is_draft:
@@ -151,15 +151,21 @@ def revise(request):
 
 # ---------- editing a draft ----------
 
+def _chosen_staff(request, error_message):
+    """The staff member picked in a replace or fill form, or None (an error is queued)."""
+    form = StaffChoiceForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, error_message)
+        return None
+    return form.cleaned_data['staff']
+
+
 @coordinator_required
 @require_POST
 def replace(request, pk):
     allocation = get_object_or_404(Allocation.objects.select_related('roster', 'staff'), pk=pk)
-    form = StaffChoiceForm(request.POST)
-    if not form.is_valid():
-        messages.error(request, 'Choose a staff member to replace with.')
-    else:
-        new_staff = form.cleaned_data['staff']
+    new_staff = _chosen_staff(request, 'Choose a staff member to replace with.')
+    if new_staff is not None:
         previous = allocation.staff
         try:
             replace_staff(allocation, new_staff, request.user)
@@ -179,11 +185,8 @@ def replace(request, pk):
 def fill(request, pk):
     vacancy = get_object_or_404(Vacancy.objects.select_related('roster'), pk=pk)
     roster_pk = vacancy.roster_id
-    form = StaffChoiceForm(request.POST)
-    if not form.is_valid():
-        messages.error(request, 'Choose a staff member to assign.')
-    else:
-        staff = form.cleaned_data['staff']
+    staff = _chosen_staff(request, 'Choose a staff member to assign.')
+    if staff is not None:
         try:
             fill_vacancy(vacancy, staff, request.user)
         except RosterError as error:
@@ -191,9 +194,6 @@ def fill(request, pk):
         else:
             messages.success(request, f'{staff.full_name} was assigned to the vacant position.')
     return redirect('allocation:roster_detail', pk=roster_pk)
-
-
-# ---------- print and export ----------
 
 @coordinator_required
 def roster_export(request, pk):

@@ -1,0 +1,14 @@
+[run]
+source = .
+omit =
+    venv/*
+    */migrations/*
+    */tests.py
+    */test_*.py
+    manage.py
+    config/wsgi.py
+    config/asgi.py
+    config/fast_hasher.py
+
+[report]
+show_missing = True

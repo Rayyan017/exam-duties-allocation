@@ -68,6 +68,8 @@ def load_staff_states(active_only=True):
     ]
 
 
+# ---------- small helpers ----------
+
 def _snapshot(slot):
     return {
         'course_name': slot.course_name,
@@ -98,6 +100,21 @@ def latest_published_roster():
     return Roster.objects.filter(status=Roster.PUBLISHED).first()
 
 
+def _new_draft(user, based_on):
+    """Create the next empty draft version."""
+    return Roster.objects.create(
+        version_number=_next_version(), created_by=user, based_on=based_on,
+    )
+
+
+def _log(roster, action, user, description, previous_staff=None, new_staff=None):
+    """The single place where audit entries are written."""
+    return AuditLog.objects.create(
+        roster=roster, action=action, user=user, description=description,
+        previous_staff=previous_staff, new_staff=new_staff,
+    )
+
+
 # ---------- generating a draft ----------
 
 @transaction.atomic
@@ -113,9 +130,7 @@ def generate_draft_roster(user):
     result = generate_allocations(slots, states)
 
     Roster.objects.filter(status=Roster.DRAFT).delete()  # drafts are editable scratch work
-    roster = Roster.objects.create(
-        version_number=_next_version(), created_by=user, based_on=latest_published_roster(),
-    )
+    roster = _new_draft(user, based_on=latest_published_roster())
 
     Allocation.objects.bulk_create([
         Allocation(roster=roster, requirement_id=slot.requirement_id,
@@ -128,11 +143,9 @@ def generate_draft_roster(user):
         for item in result.vacancies
     ])
     vacant = sum(item.missing for item in result.vacancies)
-    AuditLog.objects.create(
-        roster=roster, action=AuditLog.GENERATED, user=user,
-        description=(f'Draft version {roster.version_number} generated automatically: '
-                     f'{len(result.assignments)} assigned, {vacant} vacant.'),
-    )
+    _log(roster, AuditLog.GENERATED, user,
+         f'Draft version {roster.version_number} generated automatically: '
+         f'{len(result.assignments)} assigned, {vacant} vacant.')
     return roster
 
 
@@ -182,6 +195,18 @@ def staff_state_in_roster(member, roster):
     )
 
 
+def _ensure_eligible(staff, roster, duty, rejection):
+    """Raise RosterError unless `staff` may take `duty` (an Allocation or Vacancy).
+
+    Manual replacement and vacancy filling use the same rules as automatic allocation.
+    """
+    problem = describe_ineligibility(
+        staff_state_in_roster(staff, roster), slot_from_snapshot(duty),
+    )
+    if problem:
+        raise RosterError(f'{rejection}: {problem}')
+
+
 @transaction.atomic
 def replace_staff(allocation, new_staff, user):
     """Replace the person on one duty, after the same checks automatic allocation uses."""
@@ -189,20 +214,14 @@ def replace_staff(allocation, new_staff, user):
     _ensure_draft(roster)
     if new_staff.pk == allocation.staff_id:
         raise RosterError('Choose a different staff member.')
-    problem = describe_ineligibility(
-        staff_state_in_roster(new_staff, roster), slot_from_snapshot(allocation),
-    )
-    if problem:
-        raise RosterError(f'Replacement rejected: {problem}')
+    _ensure_eligible(new_staff, roster, allocation, 'Replacement rejected')
 
     previous = allocation.staff
     allocation.staff = new_staff
     allocation.save()
-    AuditLog.objects.create(
-        roster=roster, action=AuditLog.REPLACED, previous_staff=previous,
-        new_staff=new_staff, user=user,
-        description=f'{_describe(allocation)}: {previous.full_name} replaced by {new_staff.full_name}.',
-    )
+    _log(roster, AuditLog.REPLACED, user,
+         f'{_describe(allocation)}: {previous.full_name} replaced by {new_staff.full_name}.',
+         previous_staff=previous, new_staff=new_staff)
     return allocation
 
 
@@ -211,11 +230,7 @@ def fill_vacancy(vacancy, staff, user):
     """Manually assign someone to one vacant position, using the same checks."""
     roster = vacancy.roster
     _ensure_draft(roster)
-    problem = describe_ineligibility(
-        staff_state_in_roster(staff, roster), slot_from_snapshot(vacancy),
-    )
-    if problem:
-        raise RosterError(f'Assignment rejected: {problem}')
+    _ensure_eligible(staff, roster, vacancy, 'Assignment rejected')
 
     Allocation.objects.create(
         roster=roster, requirement_id=vacancy.requirement_id, staff=staff, **_clone(vacancy),
@@ -226,10 +241,7 @@ def fill_vacancy(vacancy, staff, user):
         vacancy.save()
     else:
         vacancy.delete()
-    AuditLog.objects.create(
-        roster=roster, action=AuditLog.ASSIGNED, new_staff=staff, user=user,
-        description=description,
-    )
+    _log(roster, AuditLog.ASSIGNED, user, description, new_staff=staff)
 
 
 # ---------- publishing and versions ----------
@@ -245,10 +257,8 @@ def publish_roster(roster, user):
     roster.save()
     # Tell the affected staff (saved now, pushed live once the transaction commits).
     notified = notify_roster_published(roster)
-    AuditLog.objects.create(
-        roster=roster, action=AuditLog.PUBLISHED, user=user,
-        description=f'Version {roster.version_number} published. {notified} staff notified.',
-    )
+    _log(roster, AuditLog.PUBLISHED, user,
+         f'Version {roster.version_number} published. {notified} staff notified.')
     return roster
 
 
@@ -261,9 +271,7 @@ def create_revision(user):
     if Roster.objects.filter(status=Roster.DRAFT).exists():
         raise RosterError('A draft already exists. Publish or discard it first.')
 
-    draft = Roster.objects.create(
-        version_number=_next_version(), created_by=user, based_on=source,
-    )
+    draft = _new_draft(user, based_on=source)
     Allocation.objects.bulk_create([
         Allocation(roster=draft, requirement_id=a.requirement_id, staff_id=a.staff_id, **_clone(a))
         for a in source.allocations.all()
@@ -273,11 +281,8 @@ def create_revision(user):
                 missing_count=v.missing_count, reason=v.reason, **_clone(v))
         for v in source.vacancies.all()
     ])
-    AuditLog.objects.create(
-        roster=draft, action=AuditLog.REVISION, user=user,
-        description=(f'Version {draft.version_number} created from published '
-                     f'version {source.version_number}.'),
-    )
+    _log(draft, AuditLog.REVISION, user,
+         f'Version {draft.version_number} created from published version {source.version_number}.')
     return draft
 
 
@@ -328,47 +333,46 @@ def build_roster_rows(roster):
     )
 
 
-def roster_groups(roster, by):
-    """Group a roster by 'room', 'date' or 'staff' for display (FR-10)."""
-    if by == 'staff':
-        groups = {}
-        for a in roster.allocations.select_related('staff'):
-            group = groups.setdefault(
-                a.staff_id, {'title': a.staff.full_name, 'items': [], 'minutes': 0},
-            )
-            group['items'].append({
-                'course_name': a.course_name, 'exam_date': a.exam_date,
-                'start_time': a.start_time, 'end_time': a.end_time,
-                'room_name': a.room_name, 'staff': [a.staff.full_name], 'missing': 0,
-            })
-            group['minutes'] += a.duration_minutes
-        result = sorted(groups.values(), key=lambda g: g['title'])
-        for group in result:
-            group['items'].sort(key=lambda i: (i['exam_date'], i['start_time'], i['room_name']))
-            hours = round(group['minutes'] / 60, 2)
-            group['subtitle'] = f"{len(group['items'])} duties, {hours:g} hours"
-        return result
+# How each grouping works: (key function, title function, ordering function).
+_GROUPING = {
+    'date': (
+        lambda row: row['exam_date'],
+        lambda value: value.strftime('%A, %d %B %Y'),
+        lambda rows: rows,
+    ),
+    'room': (
+        lambda row: row['room_name'],
+        lambda value: value,
+        lambda rows: sorted(
+            rows, key=lambda r: (r['room_name'], r['exam_date'], r['start_time'])),
+    ),
+}
 
-    rows = build_roster_rows(roster)
-    if by == 'date':
-        ordered = rows
 
-        def key(row):
-            return row['exam_date']
+def _groups_by_staff(roster):
+    groups = {}
+    for a in roster.allocations.select_related('staff'):
+        group = groups.setdefault(
+            a.staff_id, {'title': a.staff.full_name, 'items': [], 'minutes': 0},
+        )
+        group['items'].append({
+            'course_name': a.course_name, 'exam_date': a.exam_date,
+            'start_time': a.start_time, 'end_time': a.end_time,
+            'room_name': a.room_name, 'staff': [a.staff.full_name], 'missing': 0,
+        })
+        group['minutes'] += a.duration_minutes
+    result = sorted(groups.values(), key=lambda g: g['title'])
+    for group in result:
+        group['items'].sort(key=lambda i: (i['exam_date'], i['start_time'], i['room_name']))
+        hours = round(group['minutes'] / 60, 2)
+        group['subtitle'] = f"{len(group['items'])} duties, {hours:g} hours"
+    return result
 
-        def title(value):
-            return value.strftime('%A, %d %B %Y')
-    else:
-        ordered = sorted(rows, key=lambda r: (r['room_name'], r['exam_date'], r['start_time']))
 
-        def key(row):
-            return row['room_name']
-
-        def title(value):
-            return value
-
+def _groups_by_key(roster, by):
+    key, title, order = _GROUPING.get(by, _GROUPING['room'])
     groups = []
-    for value, items in groupby(ordered, key=key):
+    for value, items in groupby(order(build_roster_rows(roster)), key=key):
         items = list(items)
         vacant = sum(item['missing'] for item in items)
         groups.append({
@@ -377,6 +381,13 @@ def roster_groups(roster, by):
             'items': items,
         })
     return groups
+
+
+def roster_groups(roster, by):
+    """Group a roster by 'room', 'date' or 'staff' for display (FR-10)."""
+    if by == 'staff':
+        return _groups_by_staff(roster)
+    return _groups_by_key(roster, by)
 
 
 def workload_summary(roster):
