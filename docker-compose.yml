@@ -1,0 +1,16 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DJANGO_SECRET_KEY: "change-me-for-anything-beyond-a-local-demo"
+      DJANGO_DEBUG: "False"
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
+      SQLITE_PATH: /data/db.sqlite3
+    volumes:
+      - exam_data:/data   # the database survives container restarts and rebuilds
+    restart: unless-stopped
+
+volumes:
+  exam_data:

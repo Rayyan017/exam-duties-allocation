@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Django system checks
+        run: python manage.py check
+
+      - name: Check that no migrations are missing
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Run the tests
+        run: python manage.py test
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Build the Docker image
+        run: docker build -t exam-duties-allocation .
+
+      - name: Start the container and check the login page
+        run: |
+          docker run -d --name app -p 8000:8000 \
+            -e DJANGO_SECRET_KEY=ci-test-key \
+            -e DJANGO_DEBUG=False \
+            -e DJANGO_ALLOWED_HOSTS=localhost \
+            exam-duties-allocation
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/accounts/login/ > /dev/null; then
+              echo "The app is up"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs app
+          exit 1
