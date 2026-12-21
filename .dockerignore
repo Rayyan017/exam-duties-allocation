@@ -1,0 +1,9 @@
+venv/
+.git/
+.github/
+.vscode/
+__pycache__/
+*.pyc
+db.sqlite3
+.coverage
+htmlcov/
